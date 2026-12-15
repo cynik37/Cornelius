@@ -356,6 +356,11 @@ export function normalizeEntity(raw: unknown): HomeAssistantEntity | null {
         }
       : {}),
     ...(sourceList ? { sourceList } : {}),
+    ...(domain === 'media_player' &&
+    typeof attributes.entity_picture === 'string' &&
+    attributes.entity_picture.trim().length > 0
+      ? { hasPicture: true }
+      : {}),
     ...(isControllable({ domain })
       ? {}
       : {
@@ -1468,6 +1473,88 @@ export class HomeAssistant {
     }
   }
   /** Appelée exclusivement par la route protégée de l'administration. */
+  /** Télécharge la pochette d’un lecteur média autorisé sans exposer le jeton HA. */
+  async mediaPicture(
+    entityId: string,
+    signal: AbortSignal,
+  ): Promise<{ buffer: Buffer; contentType: string } | null> {
+    const config = this.config;
+    if (!config.enabled || !config.url || !config.token || !config.selected.includes(entityId))
+      return null;
+    const cached = this.entities.get(entityId);
+    if (!cached || cached.domain !== 'media_player') return null;
+    const combined = AbortSignal.any([signal, this.requests.signal]);
+    const baseUrl = config.url.replace(/\/+$/, '');
+    const stateRes = await fetch(baseUrl + '/api/states/' + encodeURIComponent(entityId), {
+      headers: { Authorization: 'Bearer ' + config.token },
+      signal: AbortSignal.any([combined, AbortSignal.timeout(4000)]),
+    });
+    if (!stateRes.ok) return null;
+    const rawState = record(await stateRes.json());
+    const rawPic = record(rawState.attributes).entity_picture;
+    if (typeof rawPic !== 'string' || !rawPic.trim()) return null;
+    let target: URL;
+    let base: URL;
+    try {
+      base = new URL(config.url);
+      target = rawPic.startsWith('/')
+        ? new URL(config.url.replace(/\/+$/, '') + rawPic)
+        : new URL(rawPic, base);
+    } catch {
+      return null;
+    }
+    const isSameOrigin = target.origin === base.origin;
+    if (!isSameOrigin && target.protocol !== 'https:') return null;
+    let res = await fetch(target.toString(), {
+      headers: isSameOrigin ? { Authorization: 'Bearer ' + config.token } : undefined,
+      redirect: 'manual',
+      signal: AbortSignal.any([combined, AbortSignal.timeout(4000)]),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return null;
+      const nextUrl = new URL(loc, target);
+      if (nextUrl.protocol !== 'https:' && nextUrl.origin !== base.origin) return null;
+      res = await fetch(nextUrl.toString(), {
+        headers:
+          nextUrl.origin === base.origin ? { Authorization: 'Bearer ' + config.token } : undefined,
+        redirect: 'follow',
+        signal: AbortSignal.any([combined, AbortSignal.timeout(4000)]),
+      });
+    }
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg';
+    if (!contentType.startsWith('image/') && contentType !== 'application/octet-stream')
+      return null;
+    const ab = await res.arrayBuffer();
+    if (!ab.byteLength || ab.byteLength > 2 * 1024 * 1024) return null;
+    return {
+      buffer: Buffer.from(ab),
+      contentType: contentType.startsWith('image/') ? contentType : 'image/jpeg',
+    };
+  }
+
+  /** Relit un lecteur média coché (priorité à celui en cours de lecture) pour l’affichage carte. */
+  async activeMediaPlayer(signal: AbortSignal): Promise<HomeAssistantEntity | null> {
+    const config = this.config;
+    if (!config.enabled || !config.url || !config.token) return null;
+    const candidates = config.selected
+      .map((id) => this.entities.get(id))
+      .filter((entity): entity is HomeAssistantEntity =>
+        Boolean(entity && entity.domain === 'media_player'),
+      );
+    const target = candidates.find((e) => e.state === 'playing') ?? candidates[0];
+    if (!target) return null;
+    const combined = AbortSignal.any([signal, this.requests.signal]);
+    try {
+      const fresh = await this.readState(config, target.id, combined);
+      this.entities.set(fresh.id, { ...fresh, aliases: target.aliases ?? [] });
+      return fresh;
+    } catch {
+      return target;
+    }
+  }
+
   runManual(args: unknown, signal: AbortSignal): Promise<ToolResult> {
     return this.execute(args, signal, 'admin');
   }

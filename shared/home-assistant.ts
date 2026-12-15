@@ -54,6 +54,8 @@ export interface HomeAssistantEntity {
   maxColorTempKelvin?: number | null;
   /** Lecteurs média : sources/enceintes disponibles et support de fonctions. */
   sourceList?: string[];
+  /** Lecteurs média : une pochette d’album est disponible via le proxy serveur. */
+  hasPicture?: boolean;
 }
 
 export function isControllable(entity: Pick<HomeAssistantEntity, 'domain'>): boolean {
