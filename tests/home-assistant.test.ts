@@ -263,6 +263,7 @@ test('couleur et blanc d’une lumière : envoyés, relus et confirmés', async 
     'brightnessPct',
     'rgbColor',
     'colorTempKelvin',
+    'fields',
   ]);
 
   const red = await f.home.run(
@@ -1125,4 +1126,83 @@ test('media_player : lecture de l’état, commandes, volume, source et garde-fo
     false,
   );
   assert.equal(unauth.status, 'failed');
+});
+
+test('scripts Home Assistant avec champs (fields) : découverte, validation et appel avec paramètres', async (t) => {
+  const f = await fixture(t);
+  f.fake.states.set('script.jouer_musique_spotify', haState('script.jouer_musique_spotify', 'off'));
+  f.fake.services.script = {
+    jouer_musique_spotify: {
+      name: 'Jouer de la musique',
+      fields: {
+        recherche: {
+          name: 'Recherche musicale',
+          description: 'Artiste, titre ou playlist',
+          required: true,
+          selector: { text: {} },
+        },
+        piece: {
+          name: 'Pièce',
+          required: false,
+          selector: { select: { options: ['Salon', 'Cuisine'] } },
+        },
+      },
+    },
+  };
+  await f.home.refresh();
+  f.select(['script.jouer_musique_spotify']);
+
+  const toolDesc = JSON.stringify(f.home.tools());
+  assert.ok(toolDesc.includes('recherche'));
+  assert.ok(toolDesc.includes('Recherche musicale'));
+
+  // Paramètre obligatoire manquant : refusé.
+  const missing = await f.home.run(
+    {
+      entityId: 'script.jouer_musique_spotify',
+      action: 'turn_on',
+      brightnessPct: null,
+      rgbColor: null,
+      colorTempKelvin: null,
+      fields: null,
+    },
+    signal(),
+  );
+  assert.equal(missing.status, 'failed');
+
+  // Paramètre inconnu ou hors liste select : refusé.
+  const badOption = await f.home.run(
+    {
+      entityId: 'script.jouer_musique_spotify',
+      action: 'turn_on',
+      brightnessPct: null,
+      rgbColor: null,
+      colorTempKelvin: null,
+      fields: [
+        { key: 'recherche', value: 'Daft Punk' },
+        { key: 'piece', value: 'Garage' },
+      ],
+    },
+    signal(),
+  );
+  assert.equal(badOption.status, 'failed');
+
+  // Appel valide avec paramètres scalaires : appelle /api/services/script/jouer_musique_spotify.
+  const ok = await f.home.run(
+    {
+      entityId: 'script.jouer_musique_spotify',
+      action: 'turn_on',
+      brightnessPct: null,
+      rgbColor: null,
+      colorTempKelvin: null,
+      fields: [
+        { key: 'recherche', value: 'Daft Punk' },
+        { key: 'piece', value: 'Salon' },
+      ],
+    },
+    signal(),
+  );
+  assert.equal(ok.status, 'succeeded');
+  assert.equal(f.fake.calls.at(-1)?.path, '/api/services/script/jouer_musique_spotify');
+  assert.deepEqual(f.fake.calls.at(-1)?.body, { recherche: 'Daft Punk', piece: 'Salon' });
 });

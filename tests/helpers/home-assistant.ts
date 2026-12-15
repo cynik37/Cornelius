@@ -33,6 +33,7 @@ export async function fakeHomeAssistant() {
   const calls: { path: string; body: Record<string, unknown> }[] = [];
   // Entrées de registre ajoutées par un test (capteurs, grand catalogue).
   const registry: Record<string, unknown>[] = [];
+  const services: Record<string, Record<string, unknown>> = {};
   const wsCalls: string[] = [];
   const options = {
     apply: true,
@@ -142,6 +143,7 @@ export async function fakeHomeAssistant() {
       wsCalls.push(request.type);
       let result: unknown = null;
       if (request.type === 'get_states') result = [...states.values()];
+      if (request.type === 'get_services') result = services;
       if (request.type === 'subscribe_events') {
         const events = subscriptions.get(socket) ?? new Map<string, number>();
         events.set(request.event_type, request.id);
@@ -198,6 +200,7 @@ export async function fakeHomeAssistant() {
           { entity_id: 'light.refusee', options: { conversation: { should_expose: false } } },
           { entity_id: 'switch.bureau', options: { conversation: { should_expose: false } } },
           ...registry,
+          services,
         ];
       socket.send(JSON.stringify({ id: request.id, type: 'result', success: true, result }));
     });
@@ -231,6 +234,7 @@ export async function fakeHomeAssistant() {
     token,
     states,
     aliases,
+    services,
     registry,
     calls,
     wsCalls,

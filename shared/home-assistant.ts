@@ -31,6 +31,15 @@ export const HOME_ASSISTANT_ENTITY_PATTERN =
   [...HOME_ASSISTANT_CONTROL_DOMAINS, ...HOME_ASSISTANT_SENSOR_DOMAINS].join('|') +
   ')\\.[a-z0-9_]+$';
 
+export interface HomeAssistantScriptField {
+  key: string;
+  name: string;
+  description?: string;
+  required: boolean;
+  type: 'text' | 'number' | 'boolean' | 'select';
+  options?: string[];
+}
+
 export interface HomeAssistantEntity {
   id: string;
   name: string;
@@ -50,10 +59,12 @@ export interface HomeAssistantEntity {
   colorTemp?: boolean;
   rgbColor?: [number, number, number] | null;
   colorTempKelvin?: number | null;
+  fields?: { key: string; value: string | number | boolean }[] | null;
   minColorTempKelvin?: number | null;
   maxColorTempKelvin?: number | null;
   /** Lecteurs média : sources/enceintes disponibles et support de fonctions. */
   sourceList?: string[];
+  scriptFields?: HomeAssistantScriptField[];
 }
 
 export function isControllable(entity: Pick<HomeAssistantEntity, 'domain'>): boolean {
@@ -97,6 +108,7 @@ export interface HomeAssistantView {
 }
 
 export interface HomeAssistantCommand {
+  fields?: { key: string; value: string | number | boolean }[] | null;
   entityId: string;
   action: 'read' | 'turn_on' | 'turn_off';
   brightnessPct: number | null;
