@@ -1400,7 +1400,8 @@ export class LiveTransport implements SessionTransport {
       if (deltaSeconds > 0 && this.integrations.onUsage) {
         const provider = active.gateway?.provider ?? 'openai';
         const defaultModel =
-          provider === 'mistral' ? 'mistral-small-2603' : provider === 'xai' ? 'grok-voice-3.0' : 'gpt-live-1';
+          active.gateway?.conversationModel ||
+          (provider === 'mistral' ? 'mistral-small-2603' : provider === 'xai' ? 'grok-voice-3.0' : 'gpt-live-1.1');
         this.integrations.onUsage({
           module: 'core:voice',
           model: typeof usage.model === 'string' && usage.model ? usage.model : defaultModel,
@@ -1908,11 +1909,12 @@ export class LiveTransport implements SessionTransport {
         active.delegationTools.delete(turnKey);
         const provider = active.gateway?.provider ?? 'openai';
         const fallbackModel = isMainVoice
-          ? (provider === 'mistral'
-              ? 'mistral-small-2603'
-              : provider === 'xai'
-                ? 'grok-voice-3.0'
-                : 'gpt-live-1')
+          ? (active.gateway?.conversationModel ||
+              (provider === 'mistral'
+                ? 'mistral-small-2603'
+                : provider === 'xai'
+                  ? 'grok-voice-3.0'
+                  : 'gpt-live-1.1'))
           : (this.integrations.delegationModel?.() ||
               (provider === 'mistral'
                 ? 'mistral-small-2603'
