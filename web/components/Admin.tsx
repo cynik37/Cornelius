@@ -540,6 +540,7 @@ export function Admin({
                       provider={state.voiceProvider}
                       run={run}
                     />
+                    <ModuleUsageCard />
                   )}
                   {(section === 'voice' || section === 'camera' || section === 'audio') && (
                     <Devices

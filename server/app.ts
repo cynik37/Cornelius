@@ -559,8 +559,8 @@ export async function createApp(
         error: error instanceof Error ? error.message : String(error),
       }),
     async (moduleName, tokens, cost) => {
-      const haToken = secretStore.get('HOME_ASSISTANT_TOKEN') || ha?.token || process.env.SUPERVISOR_TOKEN;
-      const haBase = ha?.url ? ha.url.replace(/\/+$/u, '') + '/api/states' : 'http://supervisor/core/api/states';
+      const haToken = process.env.SUPERVISOR_TOKEN || secretStore.get('HOME_ASSISTANT_TOKEN');
+      const haBase = 'http://supervisor/core/api/states';
       await syncModuleUsageToSupervisor(moduleName, tokens, cost, haToken, haBase);
     },
   );
@@ -2237,9 +2237,10 @@ export async function createApp(
     controller.setSilenceClose(request.body);
     return controller.snapshot();
   });
-  app.get('/api/admin/module-usage', (req, res) => {
-    const rawPeriod = String(req.query.period ?? 'month');
-    const period = rawPeriod === 'day' || rawPeriod === 'week' ? rawPeriod : 'month';
+  app.get('/api/admin/module-usage', (request) => {
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    const rawPeriod = String(query.period ?? '30d');
+    const period = rawPeriod === 'today' || rawPeriod === '7d' ? rawPeriod : '30d';
     const view = moduleUsage.view(period);
     const labels: Record<string, string> = {
       'core:voice': 'Conversation',
@@ -2252,20 +2253,22 @@ export async function createApp(
       'home_assistant:media': 'Médias',
       'home_assistant:announce': 'Annonces',
     };
-    res.json({
+    return {
       ...view,
       modules: view.modules.map((m) => ({
         ...m,
         label: labels[m.module] ?? m.module,
       })),
-    });
+    };
   });
-  app.post('/api/admin/module-usage/sync-pricing', async (_req, res) => {
+  app.post('/api/admin/module-usage/sync-pricing', async (_request, reply) => {
     try {
       const result = await moduleUsage.syncPricingFromCatalog();
-      res.json({ ok: true, updated: result.updated });
+      return { ok: true, updated: result.updated };
     } catch (error) {
-      res.status(502).json({ error: error instanceof Error ? error.message : 'Échec de synchronisation des tarifs' });
+      return reply
+        .code(502)
+        .send({ error: error instanceof Error ? error.message : 'Échec de synchronisation des tarifs' });
     }
   });
   app.get('/api/admin/voice-usage', { preHandler: requireAdmin }, async () => voiceUsage.view());
