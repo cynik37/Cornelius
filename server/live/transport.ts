@@ -180,6 +180,8 @@ export function withRoomArgument(
 }
 
 interface ActiveSession {
+  sessionUsage: { seconds: number };
+  delegationTools: Map<string, string[]>;
   diagnostics: LiveDiagnostics;
   scope: Scope;
   gateway: LiveGateway | null;
@@ -473,6 +475,8 @@ export class LiveTransport implements SessionTransport {
     if (this.active && !this.active.finalized) throw new Error('Une session Live reste ouverte.');
     const satellite = this.controller.sessionState().satellite ?? null;
     this.active = {
+      sessionUsage: { seconds: 0 },
+      delegationTools: new Map(),
       diagnostics: new LiveDiagnostics(this.logs, scope.interactionId, this.now),
       scope: { ...scope },
       gateway: this.gateway,
@@ -1709,6 +1713,7 @@ export class LiveTransport implements SessionTransport {
         return;
       }
       const name = typeof item.name === 'string' ? item.name : '';
+      if (name) { const l = active.delegationTools.get(countKey) ?? []; l.push(name); active.delegationTools.set(countKey, l); }
       active.diagnostics.startTool(item.call_id, name, item.arguments);
       // Contrôler aussi les appels périmés ou non proposés par la session du satellite.
       if (active.satelliteId && !satelliteAllowsTool(name, active.toolsProfileId)) {
