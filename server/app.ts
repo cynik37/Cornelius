@@ -2239,8 +2239,8 @@ export async function createApp(
   });
   app.get('/api/admin/module-usage', (request) => {
     const query = (request.query ?? {}) as Record<string, unknown>;
-    const rawPeriod = String(query.period ?? '30d');
-    const period = rawPeriod === 'today' || rawPeriod === '7d' ? rawPeriod : '30d';
+    const rawPeriod = String(query.period ?? 'month');
+    const period = rawPeriod === 'today' || rawPeriod === 'week' ? rawPeriod : 'month';
     const view = moduleUsage.view(period);
     const labels: Record<string, string> = {
       'core:voice': 'Conversation',

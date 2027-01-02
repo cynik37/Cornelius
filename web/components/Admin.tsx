@@ -541,7 +541,7 @@ export function Admin({
                       provider={state.voiceProvider}
                       run={run}
                     />
-                    <ModuleUsageCard />
+                    <ModuleUsageCard phase={state.session.phase} />
                   </>
                   )}
                   {(section === 'voice' || section === 'camera' || section === 'audio') && (
