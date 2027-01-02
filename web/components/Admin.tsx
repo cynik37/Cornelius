@@ -535,12 +535,14 @@ export function Admin({
                     />
                   )}
                   {section === 'assistant' && (
+                    <>
                     <VoiceUsageCard
                       phase={state.session.phase}
                       provider={state.voiceProvider}
                       run={run}
                     />
                     <ModuleUsageCard />
+                  </>
                   )}
                   {(section === 'voice' || section === 'camera' || section === 'audio') && (
                     <Devices
