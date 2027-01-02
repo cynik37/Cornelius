@@ -694,10 +694,16 @@ export async function createApp(
     },
     record: (provider, characters) => {
       announceRepository.add(provider, characters);
-      if (provider === 'openai' && characters > 0) {
+      if (characters > 0 && (provider === 'openai' || provider === 'mistral' || provider === 'xai')) {
+        const ttsModel =
+          provider === 'mistral'
+            ? 'voxtral-mini-tts-3'
+            : provider === 'xai'
+              ? 'grok-tts'
+              : 'gpt-4o-mini-tts';
         moduleUsage.record({
           module: 'home_assistant:announce',
-          model: 'gpt-4o-mini-tts',
+          model: ttsModel,
           promptTokens: Math.ceil(characters / 4),
           completionTokens: Math.ceil(characters * 1.9),
         });

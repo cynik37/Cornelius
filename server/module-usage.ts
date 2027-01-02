@@ -36,6 +36,8 @@ export interface ModelRate {
 const DEFAULT_MODEL_PRICING_PER_1M: Record<string, ModelRate> = {
   // OpenAI
   'gpt-4o-mini-tts': { input: 0.6, cached: 0.6, output: 12.0 },
+  'voxtral-mini-tts-3': { input: 0.1, cached: 0.1, output: 7.89 },
+  'grok-tts': { input: 0.0, cached: 0.0, output: 2.21 },
   'gpt-4o-mini': { input: 0.15, cached: 0.075, output: 0.6 },
   'gpt-4o': { input: 2.5, cached: 1.25, output: 10.0 },
   'gpt-6-sol': { input: 2.0, cached: 0.2, output: 10.0 },
