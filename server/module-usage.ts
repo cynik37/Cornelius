@@ -21,6 +21,8 @@ export const moduleUsageMigration = `CREATE TABLE IF NOT EXISTS module_usage_day
     input REAL NOT NULL CHECK (input >= 0),
     cached REAL NOT NULL CHECK (cached >= 0),
     output REAL NOT NULL CHECK (output >= 0),
+    audio_input REAL,
+    audio_output REAL,
     updated_at INTEGER NOT NULL
   ) STRICT;`;
 
@@ -224,21 +226,37 @@ export class ModuleUsage {
       input REAL NOT NULL CHECK (input >= 0),
       cached REAL NOT NULL CHECK (cached >= 0),
       output REAL NOT NULL CHECK (output >= 0),
+      audio_input REAL,
+      audio_output REAL,
       updated_at INTEGER NOT NULL
     ) STRICT;`);
+    try { this.db.exec('ALTER TABLE module_usage_pricing ADD COLUMN audio_input REAL'); } catch {}
+    try { this.db.exec('ALTER TABLE module_usage_pricing ADD COLUMN audio_output REAL'); } catch {}
   }
 
   private storedRateFor(model: string): ModelRate | null {
     const normalized = model.toLowerCase().trim();
     const rows = this.db
-      .prepare('SELECT model, input, cached, output FROM module_usage_pricing')
-      .all() as Array<{ model: string; input: number; cached: number; output: number }>;
+      .prepare('SELECT model, input, cached, output, audio_input, audio_output FROM module_usage_pricing')
+      .all() as Array<{
+        model: string;
+        input: number;
+        cached: number;
+        output: number;
+        audio_input: number | null;
+        audio_output: number | null;
+      }>;
     const match = rows
       .sort((a, b) => b.model.length - a.model.length)
       .find((row) => normalized.startsWith(row.model));
-    return match
-      ? { input: Number(match.input), cached: Number(match.cached), output: Number(match.output) }
-      : null;
+    if (!match) return null;
+    return {
+      input: Number(match.input),
+      cached: Number(match.cached),
+      output: Number(match.output),
+      ...(match.audio_input !== null ? { audioInput: Number(match.audio_input) } : {}),
+      ...(match.audio_output !== null ? { audioOutput: Number(match.audio_output) } : {}),
+    };
   }
 
   async syncPricingFromCatalog(
@@ -253,10 +271,15 @@ export class ModuleUsage {
       const list = Array.isArray(body?.data) ? body.data : [];
       const allowedPrefixes = ['gpt-', 'o3-', 'o4-', 'mistral-', 'voxtral-', 'grok-'];
       const upsert = this.db.prepare(
-        `INSERT INTO module_usage_pricing (model, input, cached, output, updated_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO module_usage_pricing (model, input, cached, output, audio_input, audio_output, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (model) DO UPDATE SET
-           input = excluded.input, cached = excluded.cached, output = excluded.output, updated_at = excluded.updated_at`,
+           input = excluded.input,
+           cached = excluded.cached,
+           output = excluded.output,
+           audio_input = excluded.audio_input,
+           audio_output = excluded.audio_output,
+           updated_at = excluded.updated_at`,
       );
       const nowMs = this.now();
       let updated = 0;
@@ -272,28 +295,36 @@ export class ModuleUsage {
         if (!Number.isFinite(inTok) || !Number.isFinite(outTok) || inTok < 0 || outTok < 0) continue;
 
         const cacheTok = Number(pricing.input_cache_read);
+        const audioInTok = Number(pricing.audio ?? pricing.input_audio);
         const inputPer1M = Math.round(inTok * 1_000_000 * 10_000) / 10_000;
         const outputPer1M = Math.round(outTok * 1_000_000 * 10_000) / 10_000;
         const cachedPer1M =
           Number.isFinite(cacheTok) && cacheTok >= 0
             ? Math.round(cacheTok * 1_000_000 * 10_000) / 10_000
             : inputPer1M;
+        const audioInPer1M =
+          Number.isFinite(audioInTok) && audioInTok > 0
+            ? Math.round(audioInTok * 1_000_000 * 10_000) / 10_000
+            : null;
 
-        upsert.run(cleanKey, inputPer1M, cachedPer1M, outputPer1M, nowMs);
+        upsert.run(cleanKey, inputPer1M, cachedPer1M, outputPer1M, audioInPer1M, null, nowMs);
         updated++;
       }
 
-      const corneliusModels: Array<[string, number, number, number]> = [
-        ['gpt-6-luna', 0.1, 0.01, 0.5],
-        ['gpt-5.6-luna', 0.1, 0.01, 0.5],
-        ['gpt-6-sol', 2.0, 0.2, 10.0],
-        ['gpt-live-1', 4.0, 0.4, 16.0],
-        ['gpt-live-1.1', 4.0, 0.4, 16.0],
-        ['mistral-small-2603', 0.1, 0.05, 0.3],
-        ['grok-voice-3.0', 2.0, 0.5, 10.0],
+      const corneliusModels: Array<[string, number, number, number, number | null, number | null]> = [
+        ['gpt-6-luna', 0.1, 0.01, 0.5, 2.5, 10.0],
+        ['gpt-5.6-luna', 0.1, 0.01, 0.5, 2.5, 10.0],
+        ['gpt-6-sol', 2.0, 0.2, 10.0, null, null],
+        ['gpt-live-1', 4.0, 0.4, 16.0, 65.0, 130.0],
+        ['gpt-live-1.1', 4.0, 0.4, 16.0, 65.0, 130.0],
+        ['gpt-4o-mini-tts', 0.6, 0.6, 12.0, null, null],
+        ['voxtral-mini-tts-3', 0.1, 0.1, 7.89, null, null],
+        ['grok-tts', 0.0, 0.0, 2.21, null, null],
+        ['mistral-small-2603', 0.1, 0.05, 0.3, 15.0, 30.0],
+        ['grok-voice-3.0', 2.0, 0.5, 10.0, 30.0, 60.0],
       ];
-      for (const [m, i, c, o] of corneliusModels) {
-        upsert.run(m, i, c, o, nowMs);
+      for (const [m, i, c, o, ai, ao] of corneliusModels) {
+        upsert.run(m, i, c, o, ai, ao, nowMs);
         updated++;
       }
 
