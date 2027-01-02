@@ -1,3 +1,4 @@
+import { extractModuleName, type ModuleUsageRecord } from '../module-usage.js';
 import {
   usesDelegation,
   usesLiveProtocol,
@@ -400,6 +401,7 @@ export class LiveTransport implements SessionTransport {
       personality?: (profileId: string | null) => PersonalityPreferences;
       /** Modèle de délégation à envoyer (vide : celui du mode) ; sinon celui du contrôleur. */
       delegationModel?: () => string;
+      onUsage?: (record: ModuleUsageRecord) => void;
       /** Localive : attendre la réponse avant de réécouter ; undefined : rien n’est envoyé. */
       waitForReply?: () => boolean | undefined;
       isLocalive?: () => boolean;
@@ -1382,7 +1384,29 @@ export class LiveTransport implements SessionTransport {
         active.scope,
         active.satelliteId ? active.playbackUntil : undefined,
       );
-    if (event.type === 'session.usage.updated') return;
+    if (event.type === 'session.usage.updated') {
+      const ev = object(event);
+      const usage = object(ev.usage ?? object(ev.session).usage);
+      const rawSeconds = Number(usage.seconds ?? 0);
+      const deltaSeconds =
+        rawSeconds >= active.sessionUsage.seconds
+          ? rawSeconds - active.sessionUsage.seconds
+          : rawSeconds;
+      active.sessionUsage.seconds = rawSeconds;
+      if (deltaSeconds > 0 && this.integrations.onUsage) {
+        const provider = active.gateway?.provider ?? 'openai';
+        const defaultModel =
+          provider === 'mistral' ? 'mistral-small-2603' : provider === 'xai' ? 'grok-voice-3.0' : 'gpt-live-1';
+        this.integrations.onUsage({
+          module: 'core:voice',
+          model: typeof usage.model === 'string' && usage.model ? usage.model : defaultModel,
+          promptTokens: 0,
+          completionTokens: 0,
+          audioSeconds: deltaSeconds,
+        });
+      }
+      return;
+    }
     if (event.type === 'session.closed') {
       this.finalize(active);
       return;
@@ -1863,6 +1887,42 @@ export class LiveTransport implements SessionTransport {
       if (typeof response.id === 'string') {
         if (active.responses.has(response.id)) return;
         active.responses.add(response.id);
+      }
+      const usage = object(response.usage);
+      const promptTokens = Number(usage.input_tokens ?? usage.prompt_tokens ?? 0);
+      const completionTokens = Number(usage.output_tokens ?? usage.completion_tokens ?? 0);
+      const inputDetails = object(usage.input_token_details ?? usage.input_tokens_details ?? usage.prompt_tokens_details);
+      const outputDetails = object(usage.output_token_details ?? usage.output_tokens_details ?? usage.completion_tokens_details);
+      const cachedTokens = Number(inputDetails.cached_tokens ?? 0);
+      const audioInputTokens = Number(inputDetails.audio_tokens ?? 0);
+      const audioOutputTokens = Number(outputDetails.audio_tokens ?? 0);
+      if ((promptTokens > 0 || completionTokens > 0) && this.integrations.onUsage) {
+        const isMainVoice = !delegationId && !delegation;
+        const turnKey = delegationId || delegation;
+        const toolsUsed = active.delegationTools.get(turnKey) ?? [];
+        active.delegationTools.delete(turnKey);
+        const provider = active.gateway?.provider ?? 'openai';
+        const fallbackModel = isMainVoice
+          ? (provider === 'mistral'
+              ? 'mistral-small-2603'
+              : provider === 'xai'
+                ? 'grok-voice-3.0'
+                : 'gpt-live-1')
+          : (this.integrations.delegationModel?.() ||
+              (provider === 'mistral'
+                ? 'mistral-small-2603'
+                : provider === 'xai'
+                  ? 'grok-voice-3.0'
+                  : 'gpt-6-luna'));
+        this.integrations.onUsage({
+          module: isMainVoice ? 'core:voice' : extractModuleName(toolsUsed),
+          model: typeof response.model === 'string' && response.model ? response.model : fallbackModel,
+          promptTokens,
+          cachedTokens,
+          completionTokens,
+          audioInputTokens,
+          audioOutputTokens,
+        });
       }
       if (!active.closing) {
         for (const [id, owner] of active.webSearches)
