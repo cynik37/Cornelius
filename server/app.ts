@@ -1,3 +1,4 @@
+import { ModuleUsage, moduleUsageMigration, syncModuleUsageToSupervisor } from './module-usage.js';
 import { validCustomProviderSettings, type MemoryFallback } from '../shared/custom-provider.js';
 import {
   CustomProviderRepository,
@@ -548,6 +549,26 @@ export async function createApp(
       };
     },
   };
+  db.exec(moduleUsageMigration);
+  const moduleUsage = new ModuleUsage(
+    db,
+    now,
+    () => 'UTC',
+    (error) =>
+      logs.write('warn', 'mesure', 'Consommation par module non enregistrée', {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    async (moduleName, tokens, cost) => {
+      const haToken = secretStore.get('HOME_ASSISTANT_TOKEN') || ha?.token || process.env.SUPERVISOR_TOKEN;
+      const haBase = ha?.url ? ha.url.replace(/\/+$/u, '') + '/api/states' : 'http://supervisor/core/api/states';
+      await syncModuleUsageToSupervisor(moduleName, tokens, cost, haToken, haBase);
+    },
+  );
+  void moduleUsage.syncAll();
+  const haSyncStartupTimer = setTimeout(() => void moduleUsage.syncAll(), 45_000);
+  haSyncStartupTimer.unref();
+  const haSyncPeriodicTimer = setInterval(() => void moduleUsage.syncAll(), 3_600_000);
+  haSyncPeriodicTimer.unref();
   const live = new LiveTransport(
     voice.gateway(),
     () => preferences.getOpenAIBlocked(),
@@ -671,7 +692,17 @@ export async function createApp(
         xaiVoice: preferences.getXaiVoice(),
       });
     },
-    record: (provider, characters) => announceRepository.add(provider, characters),
+    record: (provider, characters) => {
+      announceRepository.add(provider, characters);
+      if (provider === 'openai' && characters > 0) {
+        moduleUsage.record({
+          module: 'home_assistant:announce',
+          model: 'gpt-4o-mini-tts',
+          promptTokens: Math.ceil(characters / 4),
+          completionTokens: Math.ceil(characters * 1.9),
+        });
+      }
+    },
     logs,
   });
   controller.setAnnounceProjection(() => announcer.mirrorView());
@@ -2205,6 +2236,37 @@ export async function createApp(
       return reply.code(400).send({ error: 'Fermeture après silence invalide : de 3 à 300 s.' });
     controller.setSilenceClose(request.body);
     return controller.snapshot();
+  });
+  app.get('/api/admin/module-usage', (req, res) => {
+    const rawPeriod = String(req.query.period ?? 'month');
+    const period = rawPeriod === 'day' || rawPeriod === 'week' ? rawPeriod : 'month';
+    const view = moduleUsage.view(period);
+    const labels: Record<string, string> = {
+      'core:voice': 'Conversation',
+      'core:delegation': 'Délégation et recherche',
+      'core:memory': 'Mémoire',
+      home_assistant: 'Home Assistant',
+      'home_assistant:control': 'Commandes',
+      'home_assistant:read': 'Lecture',
+      'home_assistant:climate': 'Climat',
+      'home_assistant:media': 'Médias',
+      'home_assistant:announce': 'Annonces',
+    };
+    res.json({
+      ...view,
+      modules: view.modules.map((m) => ({
+        ...m,
+        label: labels[m.module] ?? m.module,
+      })),
+    });
+  });
+  app.post('/api/admin/module-usage/sync-pricing', async (_req, res) => {
+    try {
+      const result = await moduleUsage.syncPricingFromCatalog();
+      res.json({ ok: true, updated: result.updated });
+    } catch (error) {
+      res.status(502).json({ error: error instanceof Error ? error.message : 'Échec de synchronisation des tarifs' });
+    }
   });
   app.get('/api/admin/voice-usage', { preHandler: requireAdmin }, async () => voiceUsage.view());
   const voicePriceSchema = compile<{

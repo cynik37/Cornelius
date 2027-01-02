@@ -26,6 +26,7 @@ import { ModuleStore } from './admin/ModuleStore';
 import { CoreUpdateCard } from './admin/CoreUpdate';
 import { VoiceSettings } from './admin/VoiceSettings';
 import { VoiceUsageCard } from './admin/VoiceUsage';
+import { ModuleUsageCard } from './admin/ModuleUsageCard';
 import { OrbScaleSettings } from './admin/OrbScaleSettings';
 import { ScreensaverSettings } from './admin/ScreensaverSettings';
 import { MemoryProviderSettings } from './admin/MemoryProviderSettings';
